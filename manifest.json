@@ -1,7 +1,7 @@
 {
   "name": "Kindle bookshelf exporter",
   "version": "0.9.4",
-  "manifest_version": 2,
+  "manifest_version": 3,
   "description": "Export your Kindle book list.",
   "applications": {
     "gecko": {
@@ -9,13 +9,19 @@
     }
   },
   "permissions": [
-    "https://www.amazon.co.jp/hz/mycd/digital-console/contentlist/booksAll/*"
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://www.amazon.co.jp/hz/mycd/digital-console/contentlist/booksAll/*",
+    "https://www.amazon.co.jp/kindle-dbs/hz/ajax/getLoans"
   ],
   "icons": {
     "48": "icon@48.png",
     "96": "icon@96.png"
   },
-  "browser_action": {
+  "action": {
+    "default_popup": "popup.html",
     "default_icon": {
       "32": "icon@32.png",
       "48": "icon@48.png",
@@ -23,8 +29,6 @@
     }
   },
   "background": {
-    "scripts": [
-      "background.js"
-    ]
+    "service_worker": "background.js"
   }
 }

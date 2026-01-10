@@ -1,6 +1,7 @@
 'use strict';
 
 (function(){
+    console.log('Content script loaded, URL:', window.location.href);
     async function collect(update) {
         const batchSize = 100;
         const csrfToken = window.wrappedJSObject ? window.wrappedJSObject.csrfToken : window.csrfToken;
@@ -55,6 +56,80 @@
             update(items.length, numberOfItems)
         }
     
+        return items;
+    };
+
+    async function collectKU(update) {
+        let items = [];
+        let previousCount = 0;
+        let noNewItemsCount = 0;
+
+        // 最初に現在のページの書籍を取得
+        function extractCurrentItems() {
+            const bookItems = document.querySelectorAll('.item');
+            const currentItems = [];
+            
+            for (const item of bookItems) {
+                const titleElement = item.querySelector('.a-size-base-plus');
+                const authorElement = item.querySelector('.a-column .a-size-base');
+                const linkElement = item.querySelector('a[href*="/gp/product/"]');
+                
+                // 利用開始日は右側のカラムから取得
+                const dateElement = item.querySelector('.desktopThirdColumn .a-size-base');
+                
+                if (titleElement && linkElement) {
+                    const asin = linkElement.href.match(/\/([A-Z0-9]{10})\//)?.[1];
+                    const title = titleElement.textContent.trim();
+                    const authors = authorElement ? authorElement.textContent.trim().split(',').map(a => a.trim()) : [];
+                    const dateText = dateElement ? dateElement.textContent.trim() : '';
+                    const loanStartDate = dateText.match(/(\d{4}\/\d{2}\/\d{2})/)?.[1] || '';
+                    
+                    // 利用状況を確認
+                    const statusElement = item.querySelector('.a-color-state');
+                    const isExpired = statusElement && statusElement.textContent.includes('利用終了済み');
+                    
+                    currentItems.push({
+                        title,
+                        authors,
+                        loanStartDate,
+                        loanEndDate: isExpired ? '' : '',
+                        status: isExpired ? '利用終了済み' : '利用中',
+                        asin
+                    });
+                }
+            }
+            return currentItems;
+        }
+
+        // 無限スクロールで全てのアイテムを読み込み
+        while (noNewItemsCount < 3) {
+            // 現在のアイテムを取得
+            const currentItems = extractCurrentItems();
+            
+            // 新しいアイテムのみを追加
+            for (const item of currentItems) {
+                if (!items.some(existing => existing.asin === item.asin)) {
+                    items.push(item);
+                }
+            }
+            
+            update(items.length, items.length);
+            
+            // 新しいアイテムが追加されたかチェック
+            if (items.length === previousCount) {
+                noNewItemsCount++;
+            } else {
+                noNewItemsCount = 0;
+            }
+            previousCount = items.length;
+            
+            // ページの最下部までスクロール
+            window.scrollTo(0, document.body.scrollHeight);
+            
+            // 新しいコンテンツの読み込みを待つ
+            await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+
         return items;
     };
     
@@ -169,6 +244,46 @@
         URL.revokeObjectURL(link.href);
     };
 
+    function downloadKUCSV(items) {
+        const rows = items.map(item => {
+            const row = [
+                item.title || "",
+                (item.authors || []).join(", "),
+                item.loanStartDate || "",
+                item.status || "",
+                item.asin || ""
+            ];
+            return row.map(v => '"' + v.replaceAll('"', '""') + '"');
+        });
+        rows.unshift(['"title"', '"authors"', '"loanStartDate"', '"status"', '"asin"']);
+
+        const bom = new Uint8Array([0xEF, 0xBB, 0xBF]);
+        const csv = rows.map(r => r.join(",")).join("\n");
+        const blob = new Blob([bom, csv], { type: "text/csv", endings: "native" });
+        const link = document.createElement('a');
+        link.download = "kindle_unlimited.csv";
+        link.href = URL.createObjectURL(blob);
+        link.click();
+        URL.revokeObjectURL(link.href);
+    };
+
+    function downloadKUJSON(items) {
+        const rows = items.map(item => ({
+            title: item.title,
+            authors: item.authors,
+            loanStartDate: item.loanStartDate,
+            status: item.status,
+            asin: item.asin
+        }));
+
+        const blob = new Blob([JSON.stringify(rows)], { type: "text/javascript", endings: "native" });
+        const link = document.createElement('a');
+        link.download = 'kindle_unlimited.json';
+        link.href = URL.createObjectURL(blob);
+        link.click();
+        URL.revokeObjectURL(link.href);
+    };
+
     var styles = `
 ::backdrop {
     background-color: white;
@@ -219,16 +334,25 @@
     
     const dialog = document.createElement("dialog");
     dialog.id = "bookshelf_exporter"
+    const isKUPage = window.location.href.includes('/gp/kindle/ku/ku_central');
+    
     dialog.insertAdjacentHTML('beforeend', `
     <div>
         <h1>Kindle 本の一覧をダウンロード</h1>
+        ${!isKUPage ? `
         <div class="buttons" style="display: flex; justify-content: center;">
             <button class="action_button booklog-download">ブクログ形式で<br>ダウンロード</button>
             <div style="padding-right: 0.8rem;"></div>
             <button class="action_button csv-download">CSV 形式で<br>ダウンロード</button>
             <div style="padding-right: 0.8rem;"></div>
             <button class="action_button json-download">JSON 形式で<br>ダウンロード</button>
-        </div>
+        </div>` : ''}
+        ${isKUPage ? `
+        <div class="buttons" style="display: flex; justify-content: center;">
+            <button class="action_button ku-csv-download">KU履歴 CSV<br>ダウンロード</button>
+            <div style="padding-right: 0.8rem;"></div>
+            <button class="action_button ku-json-download">KU履歴 JSON<br>ダウンロード</button>
+        </div>` : ''}
         <div class="status" style="display: none;">
             <progress class="progress"></progress>
             <p class="progress-text">処理中 (<span class="progress-value">---</span> / <span class="progress-max">---</span>)</p>
@@ -257,18 +381,55 @@
         const progressText = status.getElementsByClassName("progress-text")[0];
         progressText.innerText = "完了";
     }
+
+    async function runKU(download) {
+        const buttons = dialog.getElementsByClassName("buttons");
+        for (let i = 0; i < buttons.length; i++) {
+            buttons[i].style.display = "none";
+        }
+        const status = dialog.getElementsByClassName("status")[0];
+        status.style.display = "block";
+
+        const progress = status.getElementsByClassName("progress")[0];
+        const progressValue = status.getElementsByClassName("progress-value")[0];
+        const progressMax = status.getElementsByClassName("progress-max")[0];
+        const update = function (value, max) {
+            progress.value = value;
+            progressValue.innerText = value;
+            progress.max = max;
+            progressMax.innerText = max;
+        }
+
+        const items = await collectKU(update);
+        download(items);
+
+        const progressText = status.getElementsByClassName("progress-text")[0];
+        progressText.innerText = "完了";
+    }
     
-    dialog.getElementsByClassName("booklog-download")[0].addEventListener("click", async function (event) {
-        await run(downloadBooklog);
-    });
-    
-    dialog.getElementsByClassName("csv-download")[0].addEventListener("click", async function (event) {
-        await run(downloadCSV);
-    });
-    
-    dialog.getElementsByClassName("json-download")[0].addEventListener("click", async function (event) {
-        await run(downloadJSON);
-    });
+    if (!isKUPage) {
+        dialog.getElementsByClassName("booklog-download")[0].addEventListener("click", async function (event) {
+            await run(downloadBooklog);
+        });
+        
+        dialog.getElementsByClassName("csv-download")[0].addEventListener("click", async function (event) {
+            await run(downloadCSV);
+        });
+        
+        dialog.getElementsByClassName("json-download")[0].addEventListener("click", async function (event) {
+            await run(downloadJSON);
+        });
+    }
+
+    if (isKUPage) {
+        dialog.getElementsByClassName("ku-csv-download")[0].addEventListener("click", async function (event) {
+            await runKU(downloadKUCSV);
+        });
+
+        dialog.getElementsByClassName("ku-json-download")[0].addEventListener("click", async function (event) {
+            await runKU(downloadKUJSON);
+        });
+    }
 
     dialog.addEventListener("cancel", (event) => {
         event.preventDefault();
@@ -277,7 +438,9 @@
     window.scrollTo(0, 0);
     document.body.style.overflow = "hidden";
 
+    console.log('Adding dialog to body');
     document.body.appendChild(dialog);
     document.head.appendChild(styleSheet);
+    console.log('Showing modal');
     dialog.showModal();
 })();
