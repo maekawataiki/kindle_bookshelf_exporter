@@ -140,6 +140,29 @@
             return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
         }
 
+        writeBooklog({
+            entries: items.map(item => ({
+                asin: item["asin"],
+                read: item["readStatus"] == "READ",
+                registered: formatDate(item["acquiredTime"]),
+            })),
+            filename: "kindle.csv",
+        });
+    };
+
+    // Kindle Unlimited は利用開始日を登録日時にし、利用終了済みを「読み終わった」、利用中を「積読」にする。
+    function downloadKUBooklog(items) {
+        writeBooklog({
+            entries: items.map(item => ({
+                asin: item.asin,
+                read: item.status === "利用終了済み",
+                registered: item.loanStartDate ? `${item.loanStartDate} 00:00:00` : "",
+            })),
+            filename: "kindle_unlimited_booklog.csv",
+        });
+    };
+
+    function writeBooklog({ entries, filename }) {
         // Shift-JIS 表現
         const textEncoder = new TextEncoder();
         const doubleQuote = textEncoder.encode('"');
@@ -154,18 +177,18 @@
         // サービスID, アイテムID, 13桁ISBN, カテゴリ, 評価, 読書状況, レビュー, タグ, 読書メモ(非公開), 登録日時, 読了日
         // "1","B00005S8LI","","-","4","読み終わった","","ジブリ","","2012-03-06 17:40:08","2012-03-06 17:41:39"
         const rows =
-            items.map(item => {
+            entries.map(entry => {
                 const row = [
                     one,
-                    textEncoder.encode(item["asin"] ?? ""),
+                    textEncoder.encode(entry.asin ?? ""),
                     "",
                     "",
                     "",
-                    item["readStatus"] == "READ" ? 読み終わった : 積読,
+                    entry.read ? 読み終わった : 積読,
                     "",
                     "",
                     "",
-                    textEncoder.encode(formatDate(item["acquiredTime"])),
+                    textEncoder.encode(entry.registered),
                     "",
                 ];
     
@@ -192,7 +215,7 @@
     
         const blob = new Blob([...rows], { type: "text/csv", endings: "transparent" });
         const link = document.createElement('a');
-        link.download = "kindle.csv";
+        link.download = filename;
         link.href = URL.createObjectURL(blob);
         link.click();
         URL.revokeObjectURL(link.href);
@@ -352,7 +375,7 @@
     
     dialog.insertAdjacentHTML('beforeend', `
     <div>
-        <h1>Kindle 本の一覧をダウンロード</h1>
+        <h1>${isKUPage ? 'Kindle Unlimited 本の一覧をダウンロード' : 'Kindle 本の一覧をダウンロード'}</h1>
         ${!isKUPage ? `
         <div class="buttons" style="display: flex; justify-content: center;">
             <button class="action_button booklog-download">ブクログ形式で<br>ダウンロード</button>
@@ -363,9 +386,11 @@
         </div>` : ''}
         ${isKUPage ? `
         <div class="buttons" style="display: flex; justify-content: center;">
-            <button class="action_button ku-csv-download">KU履歴 CSV<br>ダウンロード</button>
+            <button class="action_button ku-booklog-download">ブクログ形式で<br>ダウンロード</button>
             <div style="padding-right: 0.8rem;"></div>
-            <button class="action_button ku-json-download">KU履歴 JSON<br>ダウンロード</button>
+            <button class="action_button ku-csv-download">CSV 形式で<br>ダウンロード</button>
+            <div style="padding-right: 0.8rem;"></div>
+            <button class="action_button ku-json-download">JSON 形式で<br>ダウンロード</button>
         </div>` : ''}
         <div class="status" style="display: none;">
             <progress class="progress"></progress>
@@ -436,6 +461,10 @@
     }
 
     if (isKUPage) {
+        dialog.getElementsByClassName("ku-booklog-download")[0].addEventListener("click", async function (event) {
+            await runKU(downloadKUBooklog);
+        });
+
         dialog.getElementsByClassName("ku-csv-download")[0].addEventListener("click", async function (event) {
             await runKU(downloadKUCSV);
         });
