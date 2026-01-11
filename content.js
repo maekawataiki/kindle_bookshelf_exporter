@@ -82,7 +82,7 @@
                     const title = titleElement.textContent.trim();
                     const authors = authorElement ? authorElement.textContent.trim().split(',').map(a => a.trim()) : [];
                     const dateText = dateElement ? dateElement.textContent.trim() : '';
-                    const loanStartDate = dateText.match(/(\d{4}\/\d{2}\/\d{2})/)?.[1] || '';
+                    const loanStartDate = /\d{4}\s*[年\/]/.test(dateText) ? toISODate(dateText) : '';
                     
                     // 利用状況を確認
                     const statusElement = item.querySelector('.a-color-state');
@@ -198,13 +198,27 @@
         URL.revokeObjectURL(link.href);
     };
     
+    // 日付を YYYY-MM-DD に揃える。epoch ミリ秒、「2026年12月1日」、「2026/12/01」を受け付ける。
+    function toISODate(value) {
+        if (value === undefined || value === null || value === "") {
+            return "";
+        }
+        const pad = (n) => n.toString().padStart(2, "0");
+        if (typeof value === "number") {
+            const d = new Date(value);
+            return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+        }
+        const m = String(value).match(/(\d{4})\s*[年\/\-.]\s*(\d{1,2})\s*[月\/\-.]\s*(\d{1,2})/);
+        return m ? `${m[1]}-${pad(m[2])}-${pad(m[3])}` : String(value);
+    }
+
     function downloadCSV(items) {
         const rows =
             items.map(item => {
                 const row = [
                     item["title"],
                     item["authors"],
-                    item["acquiredDate"],
+                    toISODate(item["acquiredTime"] ?? item["acquiredDate"]),
                     item["readStatus"],
                     item["asin"],
                 ];
